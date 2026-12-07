@@ -1,124 +1,42 @@
-from copy import deepcopy
-from commands2 import Command
-from wpimath.units import inchesToMeters, volts
-from wpimath.system.plant import DCMotor, LinearSystemId
-from phoenix6.hardware import TalonFX
-from phoenix6.configs import MotionMagicConfigs
-from froglib.ctre import (
-    FROGTalonFX,
-    get_frog_talon_config,
-    MOTOR_OUTPUT_CWP_BRAKE,
-    MOTOR_OUTPUT_CWP_COAST,
-    MOTOR_OUTPUT_CCWP_COAST,
-    MOTOR_OUTPUT_CCWP_BRAKE,
-)
-from phoenix6.configs import (
-    TalonFXConfiguration,
-    Slot0Configs,
-    FeedbackConfigs,
-    MotorOutputConfigs,
-)
-import constants
-from phoenix6 import controls, SignalLogger
-from froglib.utils import DriveTrain
-from wpiutil import Sendable, SendableBuilder
-import wpilib
-from commands2.button import Trigger
-from froglib.ctre import MAX_FALCON_RPM, MAX_KRAKEN_X60_RPM
-from commands2 import cmd
-from phoenix6.signals import MotorAlignmentValue
-from commands2.sysid import SysIdRoutine
-from wpilib.sysid import SysIdRoutineLog
-from froglib.subsystem import FROGSubsystem
-import numpy as np
-
-flywheel_gearing = DriveTrain(
-    gear_stages=[], wheel_diameter=inchesToMeters(4.0)
-)  # for velocity conversions, etc.
-
-flywheel_slot0 = (
-    Slot0Configs()
-    .with_k_s(constants.Shooter.FLYWHEEL_S)
-    .with_k_v(constants.Shooter.FLYWHEEL_V)
-    .with_k_a(constants.Shooter.FLYWHEEL_A)
-    .with_k_p(constants.Shooter.FLYWHEEL_P)
-    .with_k_i(constants.Shooter.FLYWHEEL_I)
-    .with_k_d(constants.Shooter.FLYWHEEL_D)
-)
-hood_slot0 = (
-    Slot0Configs()
-    .with_k_s(constants.Shooter.HOOD_S)
-    .with_k_p(constants.Shooter.HOOD_P)
-    .with_k_g(constants.Shooter.HOOD_G)
-    .with_k_v(constants.Shooter.HOOD_V)
-)
-
-flywheel_motor_config = (
-    get_frog_talon_config()
-    .with_motor_output(MOTOR_OUTPUT_CCWP_COAST)
-    .with_feedback(
-        FeedbackConfigs().with_sensor_to_mechanism_ratio(
-            flywheel_gearing.system_reduction
-        )
-    )
-    .with_slot0(flywheel_slot0)
-)
-
-hood_motion_magic_config = (
-    MotionMagicConfigs()
-    .with_motion_magic_cruise_velocity(constants.Shooter.HOOD_MMV)
-    .with_motion_magic_acceleration(constants.Shooter.HOOD_MMA)
-)
-hood_motor_config = (
-    get_frog_talon_config()
-    .with_motor_output(MOTOR_OUTPUT_CWP_BRAKE)
-    .with_feedback(FeedbackConfigs().with_sensor_to_mechanism_ratio(1.0))
-    .with_motion_magic(hood_motion_magic_config)
-    .with_slot0(hood_slot0)
-)
-
-
 from typing import Callable, Optional
+from commands2 import Command, cmd
+from commands2.button import Trigger
+from commands2.sysid import SysIdRoutine
+from wpimath.system.plant import DCMotor
+from phoenix6 import controls
+from phoenix6.configs import Slot0Configs
+from froglib.config import RobotConfig
+from froglib.subsystem import FROGSubsystem
+import constants
+import wpilib
+import numpy as np
+from config import get_robot_config
 
 
 class Shooter(FROGSubsystem):
-    def __init__(self, distance_to_target_supplier: Callable[[], Optional[float]]):
+    def __init__(
+        self,
+        distance_to_target_supplier: Callable[[], Optional[float]],
+        robot_config: Optional[RobotConfig] = None,
+    ):
         super().__init__()
-        self.motor = FROGTalonFX(
-            id=constants.CANIDs.SHOOTER_LEFT_FLYWHEEL,
-            motor_config=deepcopy(flywheel_motor_config).with_motor_output(
-                MOTOR_OUTPUT_CCWP_COAST
-            ),
-            canbus="rio",
-            motor_name="LeftFlywheel",
-            signal_profile=FROGTalonFX.SignalProfile.FLYWHEEL,
-        )
-        self._follower = FROGTalonFX(
-            id=constants.CANIDs.SHOOTER_RIGHT_FLYWHEEL,
-            motor_config=deepcopy(flywheel_motor_config).with_slot0(Slot0Configs()),
-            canbus="rio",
-            motor_name="RightFlywheel",
-            signal_profile=FROGTalonFX.SignalProfile.FOLLOWER,
-        )
-        self._follower.set_control(
-            controls.Follower(self.motor.device_id, MotorAlignmentValue.OPPOSED)
-        )
+        cfg = (robot_config or get_robot_config()).subsystem("shooter")
+        left_spec = cfg.motor("left_flywheel")
+        right_spec = cfg.motor("right_flywheel")
+        hood_spec = cfg.motor("hood")
 
-        self._slot0 = deepcopy(flywheel_slot0)
-        self._hood_slot0 = deepcopy(hood_slot0)
+        self.motor = left_spec.build()
+        self._follower = right_spec.build()
+
+        self._slot0 = left_spec.slot0.to_slot0() if left_spec.slot0 else Slot0Configs()
+        self._hood_slot0 = hood_spec.slot0.to_slot0() if hood_spec.slot0 else Slot0Configs()
 
         self.distance_to_target_supplier = distance_to_target_supplier
 
-        self.hood_motor = FROGTalonFX(
-            id=constants.CANIDs.HOOD_MOTOR,
-            motor_config=hood_motor_config,
-            canbus="rio",
-            motor_name="Hood Motor",
-            signal_profile=FROGTalonFX.SignalProfile.POSITION_MM,
-        )
+        self.hood_motor = hood_spec.build()
 
-        self._flywheel_tolerance = (
-            constants.Shooter.FLYWHEEL_TOLERANCE
+        self._flywheel_tolerance = float(
+            cfg.param("flywheel_tolerance", constants.Shooter.FLYWHEEL_TOLERANCE)
         )  # RPM tolerance for "at speed" check
 
         # used in simulationPeriodic to track simulated velocity

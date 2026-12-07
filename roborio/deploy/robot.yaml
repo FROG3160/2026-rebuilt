@@ -1,0 +1,223 @@
+# Declarative hardware and tuning configuration for 2026-rebuilt.
+# Loaded at startup via froglib.config.RobotConfig.from_deploy("robot.yaml").
+#
+# Unit conventions:
+#   - Physical robot measurements (frame, wheel diameters, camera mounts): inches
+#   - Chassis speeds, mechanism targets, sensor thresholds: SI meters / radians
+
+canbus: rio
+
+controller:
+  driver:
+    port: 0
+    deadband: 0.15
+    debounce_period: 0.5
+    translation_slew: 2.0
+    rot_slew: 2.0
+
+camera:
+  - name: OV9281-AprilTag1
+    translation_in: [-7.875, 11.9375, 17.1875]
+    rotation_deg: [0.0, -20.0, 92.0]
+  - name: OV9281-AprilTag2
+    translation_in: [-6.5, -13.9375, 19.5]
+    rotation_deg: [0.0, -20.0, -89.86]
+
+swerve:
+  wheel_base_in: 19.75
+  track_width_in: 24.25
+  max_speed_mps: 4.8768  # 16 ft/s
+  max_rotation_rps: 2.0  # 2 rotations/sec (4*pi rad/s)
+  parent_nt: Drive
+  gyro:
+    id: 39
+  rotation_controller:
+    k_p: 0.6
+    k_i: 0.0
+    k_d: 0.0
+    max_velocity_rps: 4.0
+    max_accel_rps2: 8.0
+  drive_motor:
+    output: cwp_brake
+    gearing: MK5I_R2
+    wheel_diameter_in: 4.0
+    slot0:
+      k_s: 0.14
+      k_v: 2.2
+      k_a: 0.23
+      k_p: 2.5
+  steer_motor:
+    output: ccwp_brake
+    continuous_wrap: true
+    slot0:
+      k_s: 0.215
+      k_v: 0.10583
+      k_p: 39.236
+      k_i: 0.0
+  module:
+    FrontLeft:
+      drive_id: 11
+      steer_id: 21
+      cancoder_id: 31
+      magnet_offset: 0.042480
+    FrontRight:
+      drive_id: 12
+      steer_id: 22
+      cancoder_id: 32
+      magnet_offset: 0.250244
+    BackLeft:
+      drive_id: 13
+      steer_id: 23
+      cancoder_id: 33
+      magnet_offset: -0.236572
+    BackRight:
+      drive_id: 14
+      steer_id: 24
+      cancoder_id: 34
+      magnet_offset: -0.448486
+
+subsystem:
+  intake:
+    motor:
+      roller:
+        id: 40
+        name: Roller
+        output: ccwp_coast
+        wheel_diameter_in: 1.0
+        slot0:
+          k_s: 0.14
+          k_v: 1.41
+          k_p: 0.0
+      deploy:
+        id: 41
+        name: IntakeDeploy
+        output: cwp_brake
+        signal_profile: POSITION_MM
+        sensor_to_mechanism_ratio: 59.361664237235595  # 1 / (0.151613 / 9)
+        slot0:
+          k_s: 0.25
+          k_v: 6.0
+          k_p: 16.0
+          k_i: 0.0
+          k_d: 0.0
+        motion_magic:
+          cruise_velocity: 1.0
+          acceleration: 2.0
+        current_limits:
+          stator_limit: 10.0
+          stator_enable: true
+    params:
+      roller_min_speed: 4.0
+      roller_speed_multiplier: 1.5
+      deploy_target_meters: 0.259
+      cycle_target_meters: 0.09
+      homing_voltage: -1.0
+      homing_current: 10.0
+
+  shooter:
+    motor:
+      left_flywheel:
+        id: 43
+        name: LeftFlywheel
+        output: ccwp_coast
+        signal_profile: FLYWHEEL
+        wheel_diameter_in: 4.0
+        slot0:
+          k_s: 0.095535
+          k_v: 0.34733
+          k_a: 0.018088
+          k_p: 0.50197
+          k_i: 0.0
+          k_d: 0.0
+      right_flywheel:
+        id: 44
+        name: RightFlywheel
+        follow: left_flywheel
+        alignment: opposed
+      hood:
+        id: 45
+        name: Hood Motor
+        output: cwp_brake
+        signal_profile: POSITION_MM
+        sensor_to_mechanism_ratio: 1.0
+        slot0:
+          k_s: 0.425
+          k_v: 0.12
+          k_g: 0.025
+          k_p: 3.0
+        motion_magic:
+          cruise_velocity: 8.0
+          acceleration: 16.0
+    params:
+      hub_distances: [2.06, 2.20, 2.89, 3.57, 5.05]
+      hub_speeds: [17.12, 17.61, 19.25, 20.76, 23.05]
+      flywheel_tolerance: 1.0
+      hood_forward_limit: 1.3
+      hood_reverse_limit: 0.0
+      hood_position_tolerance: 0.05
+      hood_homing_voltage: -0.75
+      hood_homing_current: 20.0
+
+  hopper:
+    motor:
+      left: &hopper_motor
+        id: 46
+        name: Hopper_Left
+        output: ccwp_coast
+        sensor_to_mechanism_ratio: 15.665
+        slot0:
+          k_s: 0.25
+          k_v: 1.45
+          k_p: 0.0
+          k_i: 0.0
+          k_d: 0.0
+        motion_magic:
+          cruise_velocity: 6.38
+          acceleration: 12.77
+      right:
+        <<: *hopper_motor
+        id: 47
+        name: Hopper_Right
+        output: cwp_coast
+    canrange:
+      left:
+        id: 48
+        name: Hopper_Left_Sensor
+        proximity_threshold_m: 0.12
+        proximity_hysteresis_m: 0.005
+      right:
+        id: 49
+        name: Hopper_Right_Sensor
+        proximity_threshold_m: 0.12
+        proximity_hysteresis_m: 0.005
+    params:
+      default_velocity: 3.0
+      burst_timeout: 1.0
+      burst_duration: 0.5
+      pulse_interval: 1.0
+      pulse_duration: 0.2
+      shooting_burst_timeout: 0.5
+      shooting_burst_duration: 0.1
+
+  feeder:
+    motor:
+      id: 42
+      name: Feed Motor
+      output: cwp_coast
+      signal_profile: BASIC
+      sensor_to_mechanism_ratio: 11.5425
+      slot0:
+        k_s: 0.24257
+        k_v: 1.2853
+        k_a: 0.1092
+        k_p: 0.0
+        k_i: 0.0
+        k_d: 0.0
+      slot1:
+        k_p: 9.9692
+        k_i: 0.0
+        k_d: 0.62293
+    params:
+      feed_velocity: 7.0
+      back_off_rotations: 0.15
+      back_off_tolerance: 0.02

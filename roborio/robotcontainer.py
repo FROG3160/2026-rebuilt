@@ -15,6 +15,7 @@ from phoenix6 import SignalLogger
 from commands2.button import Trigger
 from commands2 import Command, StartEndCommand, cmd, DeferredCommand
 from typing import Optional, Callable
+from config import get_robot_config
 import constants
 
 from wpimath.geometry import Pose2d, Rotation2d
@@ -30,20 +31,24 @@ class RobotContainer:
 
     def __init__(self):
         self.alliance = None
+        self.robot_config = get_robot_config()
 
-        self.drive = Drive()
-        self.intake = Intake(self.drive.get_linear_speed)
-        self.hopper = Hopper()
-        self.shooter = Shooter(self.drive.get_distance_to_target)
-        self.feeder = Feeder()
+        self.drive = Drive(self.robot_config)
+        self.intake = Intake(self.drive.get_linear_speed, self.robot_config)
+        self.hopper = Hopper(self.robot_config)
+        self.shooter = Shooter(self.drive.get_distance_to_target, self.robot_config)
+        self.feeder = Feeder(self.robot_config)
 
-        self.driver_xbox = FROGXboxDriver(
-            constants.Controller.DRIVER_CONTROLLER_PORT,
-            constants.Controller.DEADBAND,
-            constants.Controller.DEBOUNCE_PERIOD,
-            constants.Controller.TRANSLATION_SLEW,
-            constants.Controller.ROT_SLEW,
-        )
+        if self.robot_config.driver is not None:
+            self.driver_xbox = self.robot_config.driver.build()
+        else:
+            self.driver_xbox = FROGXboxDriver(
+                constants.Controller.DRIVER_CONTROLLER_PORT,
+                constants.Controller.DEADBAND,
+                constants.Controller.DEBOUNCE_PERIOD,
+                constants.Controller.TRANSLATION_SLEW,
+                constants.Controller.ROT_SLEW,
+            )
         self.shift_tracker = ShiftTracker()
         self.field_zones = FieldZones(
             self.drive.getPose,

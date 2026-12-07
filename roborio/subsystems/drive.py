@@ -3,33 +3,12 @@ import random
 from typing import Optional
 
 import wpilib
-from froglib.swerve import SwerveChassis, RotationControllerConfig, SwerveModuleConfig
-from froglib.ctre import (
-    FROGPigeonGyro,
-    FROGTalonFX,
-    get_frog_talon_config,
-    get_frog_cancoder_config,
-    MOTOR_OUTPUT_CCWP_BRAKE,
-    MOTOR_OUTPUT_CWP_BRAKE,
-)
-from phoenix6.configs import (
-    TalonFXConfiguration,
-    CANcoderConfiguration,
-    Slot0Configs,
-    FeedbackConfigs,
-    MotorOutputConfigs,
-    MagnetSensorConfigs,
-)
-from phoenix6.signals.spn_enums import SensorDirectionValue
-from froglib.sds import MK5I_R2_GEARING, WHEEL_DIAMETER
-from froglib.vision import (
-    FROGPoseEstimator,
-)
+from froglib.config import RobotConfig
+from froglib.swerve import SwerveChassis
+from froglib.vision import FROGPoseEstimator
 from photonlibpy.targeting.photonTrackedTarget import PhotonTrackedTarget
-from phoenix6.configs.config_groups import ClosedLoopGeneralConfigs
-from copy import deepcopy
 from froglib.subsystem import FROGSubsystem
-from froglib.utils import DriveTrain, remap
+from config import get_robot_config
 import constants
 from wpilib import DriverStation, Field2d, RobotBase, SmartDashboard
 from wpimath.geometry import (
@@ -60,143 +39,17 @@ from photonlibpy.estimatedRobotPose import EstimatedRobotPose
 from robotpy_apriltag import AprilTagField, AprilTagFieldLayout
 
 
-drivetrain = DriveTrain(gear_stages=MK5I_R2_GEARING, wheel_diameter=WHEEL_DIAMETER)
-
-drive_slot0 = (
-    Slot0Configs()
-    .with_k_s(constants.Drive.VOLTAGE_DRIVE_S)
-    .with_k_v(constants.Drive.VOLTAGE_DRIVE_V)
-    .with_k_a(constants.Drive.VOLTAGE_DRIVE_A)
-    .with_k_p(constants.Drive.VOLTAGE_DRIVE_P)
-)
-steer_slot0 = (
-    Slot0Configs()
-    .with_k_p(constants.Drive.STEER_P)
-    .with_k_i(constants.Drive.STEER_I)
-    .with_k_s(constants.Drive.STEER_S)
-    .with_k_v(constants.Drive.STEER_V)
-)
-
-# configure drive motor used for all swerve modules
-drive_config = (
-    get_frog_talon_config()
-    .with_motor_output(MOTOR_OUTPUT_CWP_BRAKE)
-    .with_feedback(
-        FeedbackConfigs().with_sensor_to_mechanism_ratio(drivetrain.system_reduction)
-    )
-    .with_slot0(drive_slot0)
-)
-# configure steer motor used for all swerve modules
-steer_config = (
-    get_frog_talon_config()
-    .with_motor_output(MOTOR_OUTPUT_CCWP_BRAKE)
-    # set continuous wrap to wrap around the 180 degree point
-    .with_closed_loop_general(ClosedLoopGeneralConfigs().with_continuous_wrap(True))
-    .with_slot0(steer_slot0)
-)
-
-
-front_left_module_config = {
-    "name": "FrontLeft",
-    "location": Translation2d(
-        constants.Drive.WHEEL_BASE_METERS / 2, constants.Drive.TRACK_WIDTH_METERS / 2
-    ),
-    "drive_motor_id": constants.CANIDs.FRONT_LEFT_DRIVE,
-    "drive_motor_config": drive_config,
-    "steer_motor_id": constants.CANIDs.FRONT_LEFT_STEER,
-    "steer_motor_config": steer_config,
-    "cancoder_id": constants.CANIDs.FRONT_LEFT_SENSOR,
-    "cancoder_config": get_frog_cancoder_config().with_magnet_sensor(
-        MagnetSensorConfigs()
-        .with_magnet_offset(constants.Drive.FRONT_LEFT_OFFSET)
-        .with_absolute_sensor_discontinuity_point(0.5)
-        .with_sensor_direction(SensorDirectionValue.COUNTER_CLOCKWISE_POSITIVE)
-    ),
-    "wheel_diameter": WHEEL_DIAMETER,
-}
-front_right_module_config = {
-    "name": "FrontRight",
-    "location": Translation2d(
-        constants.Drive.WHEEL_BASE_METERS / 2, -constants.Drive.TRACK_WIDTH_METERS / 2
-    ),
-    "drive_motor_id": constants.CANIDs.FRONT_RIGHT_DRIVE,
-    "drive_motor_config": drive_config,
-    "steer_motor_id": constants.CANIDs.FRONT_RIGHT_STEER,
-    "steer_motor_config": steer_config,
-    "cancoder_id": constants.CANIDs.FRONT_RIGHT_SENSOR,
-    "cancoder_config": get_frog_cancoder_config().with_magnet_sensor(
-        MagnetSensorConfigs()
-        .with_magnet_offset(constants.Drive.FRONT_RIGHT_OFFSET)
-        .with_absolute_sensor_discontinuity_point(0.5)
-        .with_sensor_direction(SensorDirectionValue.COUNTER_CLOCKWISE_POSITIVE)
-    ),
-    "wheel_diameter": WHEEL_DIAMETER,
-}
-back_left_module_config = {
-    "name": "BackLeft",
-    "location": Translation2d(
-        -constants.Drive.WHEEL_BASE_METERS / 2, constants.Drive.TRACK_WIDTH_METERS / 2
-    ),
-    "drive_motor_id": constants.CANIDs.BACK_LEFT_DRIVE,
-    "drive_motor_config": drive_config,
-    "steer_motor_id": constants.CANIDs.BACK_LEFT_STEER,
-    "steer_motor_config": steer_config,
-    "cancoder_id": constants.CANIDs.BACK_LEFT_SENSOR,
-    "cancoder_config": get_frog_cancoder_config().with_magnet_sensor(
-        MagnetSensorConfigs()
-        .with_magnet_offset(constants.Drive.BACK_LEFT_OFFSET)
-        .with_absolute_sensor_discontinuity_point(0.5)
-        .with_sensor_direction(SensorDirectionValue.COUNTER_CLOCKWISE_POSITIVE)
-    ),
-    "wheel_diameter": WHEEL_DIAMETER,
-}
-back_right_module_config = {
-    "name": "BackRight",
-    "location": Translation2d(
-        -constants.Drive.WHEEL_BASE_METERS / 2, -constants.Drive.TRACK_WIDTH_METERS / 2
-    ),
-    "drive_motor_id": constants.CANIDs.BACK_RIGHT_DRIVE,
-    "drive_motor_config": drive_config,
-    "steer_motor_id": constants.CANIDs.BACK_RIGHT_STEER,
-    "steer_motor_config": steer_config,
-    "cancoder_id": constants.CANIDs.BACK_RIGHT_SENSOR,
-    "cancoder_config": get_frog_cancoder_config().with_magnet_sensor(
-        MagnetSensorConfigs()
-        .with_magnet_offset(constants.Drive.BACK_RIGHT_OFFSET)
-        .with_absolute_sensor_discontinuity_point(0.5)
-        .with_sensor_direction(SensorDirectionValue.COUNTER_CLOCKWISE_POSITIVE)
-    ),
-    "wheel_diameter": WHEEL_DIAMETER,
-}
-
-
 class Drive(FROGSubsystem, SwerveChassis):
     """The drive subsystem that subclasses froglib.SwerveChassis and adds
     additional components, attributes and methods for autonomous driving, etc.
 
     """
 
-    def __init__(self):
-        SwerveChassis.__init__(
-            self,
-            swerve_module_configs=(
-                SwerveModuleConfig(**front_left_module_config),
-                SwerveModuleConfig(**front_right_module_config),
-                SwerveModuleConfig(**back_left_module_config),
-                SwerveModuleConfig(**back_right_module_config),
-            ),
-            gyro=FROGPigeonGyro(constants.CANIDs.GYRO),
-            rotation_contoller_config=RotationControllerConfig(
-                constants.Drive.PROFILED_ROTATION_P,
-                constants.Drive.PROFILED_ROTATION_I,
-                constants.Drive.PROFILED_ROTATION_D,
-                constants.Drive.PROFILED_ROTATION_MAX_VELOCITY,
-                constants.Drive.PROFILED_ROTATION_MAX_ACCEL,
-            ),
-            max_speed=constants.Drive.MAX_METERS_PER_SECOND,
-            max_rotation_speed=constants.Drive.MAX_CHASSIS_RADIANS_PER_SEC,
-            parent_nt="Drive",
-        )
+    def __init__(self, robot_config: Optional[RobotConfig] = None):
+        cfg = robot_config or get_robot_config()
+        if cfg.swerve is None:
+            raise ValueError("robot.yaml is missing required 'swerve' section")
+        SwerveChassis.__init__(self, **cfg.swerve.to_chassis_kwargs())
         FROGSubsystem.__init__(self)
         self.resetController = True
         self._distance_to_target = None
@@ -211,13 +64,13 @@ class Drive(FROGSubsystem, SwerveChassis):
             self.field_layout = AprilTagFieldLayout(
                 r"/home/lvuser/py/2026_combined_field.json"
             )
-        # field_layout = AprilTagFieldLayout().loadField(AprilTagField.kDefaultField)
-        for config in constants.CAMERA_CONFIGS:
+        for cam_spec in cfg.cameras:
+            cam_config = cam_spec.build()
             self.photon_estimators.append(
                 FROGPoseEstimator(
-                    self.field_layout,  # field layout
-                    config.name,
-                    config.robotToCamera,
+                    self.field_layout,
+                    cam_config.name,
+                    cam_config.robotToCamera,
                 )
             )
 

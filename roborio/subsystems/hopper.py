@@ -1,94 +1,27 @@
+from typing import Optional
 import wpilib
-from phoenix6.hardware import TalonFX, CANrange
 from commands2 import Command
-from froglib.ctre import (
-    FROGTalonFX,
-    get_frog_talon_config,
-    MOTOR_OUTPUT_CWP_COAST,
-    MOTOR_OUTPUT_CCWP_COAST,
-)
-from phoenix6.configs import (
-    TalonFXConfiguration,
-    Slot0Configs,
-    FeedbackConfigs,
-    CANrangeConfiguration,
-    ProximityParamsConfigs,
-    MotionMagicConfigs,
-)
-import constants
+from froglib.config import RobotConfig
+from froglib.factories import CANrangeSpec, TalonFXSpec
 from phoenix6 import controls
 from froglib.subsystem import FROGSubsystem
-from wpimath.system.plant import DCMotor, LinearSystemId
+from wpimath.system.plant import DCMotor
 from wpilib import Timer, SmartDashboard
-
-hopper_slot0 = (
-    Slot0Configs()
-    .with_k_s(constants.Hopper.VOLTAGE_HOPPER_S)
-    .with_k_v(constants.Hopper.HOPPER_V)
-    .with_k_p(constants.Hopper.HOPPER_P)
-    .with_k_i(constants.Hopper.HOPPER_I)
-    .with_k_d(constants.Hopper.HOPPER_D)
-)
-
-hopper_mm = (
-    MotionMagicConfigs()
-    .with_motion_magic_cruise_velocity(constants.Hopper.HOPPER_MM_V)
-    .with_motion_magic_acceleration(constants.Hopper.HOPPER_MM_A)
-)
-
-hopper_left_motor_config = (
-    get_frog_talon_config()
-    .with_motor_output(MOTOR_OUTPUT_CCWP_COAST)
-    .with_feedback(
-        FeedbackConfigs().with_sensor_to_mechanism_ratio(
-            constants.Hopper.SENSOR_TO_MECHANISM_RATIO
-        )
-    )
-    .with_slot0(hopper_slot0)
-    .with_motion_magic(hopper_mm)
-)
-
-hopper_right_motor_config = (
-    get_frog_talon_config()
-    .with_motor_output(MOTOR_OUTPUT_CWP_COAST)
-    .with_feedback(
-        FeedbackConfigs().with_sensor_to_mechanism_ratio(
-            constants.Hopper.SENSOR_TO_MECHANISM_RATIO
-        )
-    )
-    .with_slot0(hopper_slot0)
-    .with_motion_magic(hopper_mm)
-)
-
-# CANrange detection threshold: 0.75 inches = 0.01905 meters
-CANRANGE_THRESHOLD_METERS = 0.12
-
-canrange_config = CANrangeConfiguration().with_proximity_params(
-    ProximityParamsConfigs()
-    .with_proximity_threshold(CANRANGE_THRESHOLD_METERS)
-    .with_proximity_hysteresis(0.005)  # Add a small hysteresis
-)
+from config import get_robot_config
 
 
 class Spindexer:
     def __init__(
         self,
         name: str,
-        motor_id: int,
-        motor_config: TalonFXConfiguration,
-        sensor_id: int,
+        motor_spec: TalonFXSpec,
+        sensor_spec: CANrangeSpec,
         forward_velocity: float,
         reverse_velocity: float,
     ):
         self.name = name
-        self.motor = FROGTalonFX(
-            id=motor_id,
-            motor_config=motor_config,
-            canbus="rio",
-            motor_name=f"Hopper_{name}",
-        )
-        self.sensor = CANrange(sensor_id, "rio")
-        self.sensor.configurator.apply(canrange_config)
+        self.motor = motor_spec.build()
+        self.sensor = sensor_spec.build()
 
         self.forward_velocity = forward_velocity
         self.reverse_velocity = reverse_velocity
@@ -241,27 +174,26 @@ class Spindexer:
 
 
 class Hopper(FROGSubsystem):
-    def __init__(self):
+    def __init__(self, robot_config: Optional[RobotConfig] = None):
         super().__init__()
-        self._default_velocity = 3.0  # max 7.98 m/s
-        self._burst_timeout = 1.0
-        self._burst_duration = 0.5
-        self._pulse_interval = 1.0
-        self._pulse_duration = 0.2
+        cfg = (robot_config or get_robot_config()).subsystem("hopper")
+        self._default_velocity = float(cfg.param("default_velocity", 3.0))  # max 7.98 m/s
+        self._burst_timeout = float(cfg.param("burst_timeout", 1.0))
+        self._burst_duration = float(cfg.param("burst_duration", 0.5))
+        self._pulse_interval = float(cfg.param("pulse_interval", 1.0))
+        self._pulse_duration = float(cfg.param("pulse_duration", 0.2))
 
         self.left_side = Spindexer(
             "Left",
-            constants.CANIDs.HOPPER_LEFT_MOTOR,
-            hopper_left_motor_config,
-            constants.CANIDs.HOPPER_LEFT_SENSOR,
+            cfg.motor("left"),
+            cfg.canrange("left"),
             self._default_velocity,
             -self._default_velocity,
         )
         self.right_side = Spindexer(
             "Right",
-            constants.CANIDs.HOPPER_RIGHT_MOTOR,
-            hopper_right_motor_config,
-            constants.CANIDs.HOPPER_RIGHT_SENSOR,
+            cfg.motor("right"),
+            cfg.canrange("right"),
             self._default_velocity,
             -self._default_velocity,
         )

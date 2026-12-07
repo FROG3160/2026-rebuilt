@@ -1,106 +1,28 @@
-import math
-from typing import Callable
-import commands2
+from typing import Callable, Optional
 from commands2 import Command, cmd
-from phoenix6.hardware import TalonFX
-from froglib.ctre import (
-    FROGTalonFX,
-    get_frog_talon_config,
-    MOTOR_OUTPUT_CWP_COAST,
-    MOTOR_OUTPUT_CCWP_COAST,
-    MOTOR_OUTPUT_CWP_BRAKE,
-)
-from phoenix6.configs import (
-    TalonFXConfiguration,
-    Slot0Configs,
-    FeedbackConfigs,
-    MotorOutputConfigs,
-    CurrentLimitsConfigs,
-    MotionMagicConfigs,
-)
-import constants
-from phoenix6 import controls
+from froglib.config import RobotConfig
 from froglib.subsystem import FROGSubsystem
+from phoenix6 import controls
 import wpilib
-from wpimath.system.plant import DCMotor, LinearSystemId
-
-# Falcon 500 direct-drives a 1-inch diameter roller (no intermediate gearing).
-# 1 motor rotation = π × 0.0254 m of surface travel.
-# sensor_to_mechanism_ratio converts motor RPS → mechanism units (m/s surface speed).
-_ROLLER_DIAMETER_M = 0.0254  # 1 inch in meters
-_SENSOR_TO_MECHANISM_RATIO = 1.0 / (math.pi * _ROLLER_DIAMETER_M)  # ≈ 12.5331
-
-roller_slot0 = (
-    Slot0Configs()
-    .with_k_s(constants.Intake.VOLTAGE_ROLLER_S)
-    .with_k_v(constants.Intake.ROLLER_V)
-    .with_k_p(constants.Intake.ROLLER_P)
-)
-
-roller_motor_config = (
-    get_frog_talon_config()
-    .with_motor_output(MOTOR_OUTPUT_CCWP_COAST)
-    .with_feedback(
-        FeedbackConfigs().with_sensor_to_mechanism_ratio(_SENSOR_TO_MECHANISM_RATIO)
-    )
-    .with_slot0(roller_slot0)
-)
-
-intake_deploy_slot0 = (
-    Slot0Configs()
-    .with_k_s(constants.Intake.INTAKE_DEPLOY_S)
-    .with_k_v(constants.Intake.INTAKE_DEPLOY_V)
-    .with_k_p(constants.Intake.INTAKE_DEPLOY_P)
-    .with_k_i(constants.Intake.INTAKE_DEPLOY_I)
-    .with_k_d(constants.Intake.INTAKE_DEPLOY_D)
-)
-
-
-intake_deploy_mm = (
-    MotionMagicConfigs()
-    .with_motion_magic_cruise_velocity(constants.Intake.INTAKE_DEPLOY_MM_V)
-    .with_motion_magic_acceleration(constants.Intake.INTAKE_DEPLOY_MM_A)
-)
-
-intake_deploy_current_limits = (
-    CurrentLimitsConfigs()
-    .with_stator_current_limit(constants.Intake.INTAKE_DEPLOY_CURRENT_LIMIT)
-    .with_stator_current_limit_enable(True)
-)
-
-intake_deploy_motor_config = (
-    get_frog_talon_config()
-    .with_motor_output(MOTOR_OUTPUT_CWP_BRAKE)
-    .with_feedback(
-        FeedbackConfigs().with_sensor_to_mechanism_ratio(
-            1.0 / constants.Intake.INTAKE_DEPLOY_DISTANCE_PER_ROTATION
-        )
-    )
-    .with_slot0(intake_deploy_slot0)
-    .with_motion_magic(intake_deploy_mm)
-    .with_current_limits(intake_deploy_current_limits)
-)
+from config import get_robot_config
+import constants
 
 
 class Intake(FROGSubsystem):
-    def __init__(self, robot_speed_supplier: Callable[[], float] = lambda: 0.0):
+    def __init__(
+        self,
+        robot_speed_supplier: Callable[[], float] = lambda: 0.0,
+        robot_config: Optional[RobotConfig] = None,
+    ):
         super().__init__()
         self._robot_speed_supplier = robot_speed_supplier
-        self.roller_motor = FROGTalonFX(
-            id=constants.CANIDs.ROLLER_MOTOR,
-            motor_config=roller_motor_config,
-            canbus="rio",
-            motor_name="Roller",
+        cfg = (robot_config or get_robot_config()).subsystem("intake")
+        self.roller_motor = cfg.motor("roller").build()
+        self.deploy_motor = cfg.motor("deploy").build()
+        self._min_speed = float(cfg.param("roller_min_speed", constants.Intake.ROLLER_MIN_SPEED))
+        self._speed_multiplier = float(
+            cfg.param("roller_speed_multiplier", constants.Intake.ROLLER_SPEED_MULTIPLIER)
         )
-        self.deploy_motor = FROGTalonFX(
-            id=constants.CANIDs.DEPLOY_MOTOR,
-            motor_config=intake_deploy_motor_config,
-            canbus="rio",
-            motor_name="IntakeDeploy",
-            signal_profile=FROGTalonFX.SignalProfile.POSITION_MM,
-        )
-        self._min_speed = constants.Intake.ROLLER_MIN_SPEED
-        self._speed_multiplier = constants.Intake.ROLLER_SPEED_MULTIPLIER
         self._cycle_deploying = True
 
         if wpilib.RobotBase.isSimulation():

@@ -1,43 +1,13 @@
 from commands2 import Command
 from commands2.button import Trigger
 from enum import Enum, auto
+from typing import Optional
 from commands2.sysid import SysIdRoutine
-from wpilib.sysid import SysIdRoutineLog
-from wpimath.system.plant import DCMotor, LinearSystemId
+from froglib.config import RobotConfig
 from froglib.subsystem import FROGSubsystem
-from phoenix6.controls import VoltageOut
-from phoenix6 import controls, SignalLogger
-from froglib.ctre import (
-    FROGTalonFX,
-    get_frog_talon_config,
-    MOTOR_OUTPUT_CWP_COAST,
-)
-from phoenix6.configs import (
-    TalonFXConfiguration,
-    Slot0Configs,
-    FeedbackConfigs,
-    MotorOutputConfigs,
-)
-import constants
+from phoenix6 import controls
 import wpilib
-from wpiutil import SendableBuilder
-
-# Slot 0: velocity control for normal run forward/backward
-feed_velocity_slot = (
-    Slot0Configs()
-    .with_k_s(constants.Feeder.FEED_S)
-    .with_k_v(constants.Feeder.FEED_V)
-    .with_k_p(constants.Feeder.FEED_VELOCITY_P)
-    .with_k_i(constants.Feeder.FEED_VELOCITY_I)
-    .with_k_d(constants.Feeder.FEED_VELOCITY_D)
-)
-
-feed_motor_config = (
-    get_frog_talon_config()
-    .with_motor_output(MOTOR_OUTPUT_CWP_COAST)
-    .with_feedback(FeedbackConfigs().with_sensor_to_mechanism_ratio(11.5425))
-    .with_slot0(feed_velocity_slot)
-)
+from config import get_robot_config
 
 kBackOffRotations = 0.15  # rotations to retract from flywheel
 kBackOffTolerance = 0.02  # rotations
@@ -50,17 +20,14 @@ class Feeder(FROGSubsystem):
         REVERSING = auto()
         BACKING_OFF = auto()
 
-    def __init__(self):
+    def __init__(self, robot_config: Optional[RobotConfig] = None):
         super().__init__()
         self._state = self.State.IDLE
-        self.motor = FROGTalonFX(
-            id=constants.CANIDs.FEED_MOTOR,
-            motor_config=feed_motor_config,
-            canbus="rio",
-            motor_name="Feed Motor",
-            signal_profile=FROGTalonFX.SignalProfile.BASIC,
-        )
-        self._feed_velocity = 7.0  # Max 9.21 m/s
+        cfg = (robot_config or get_robot_config()).subsystem("feeder")
+        self.motor = cfg.motor().build()
+        self._feed_velocity = float(cfg.param("feed_velocity", 7.0))  # Max 9.21 m/s
+        self._back_off_rotations = float(cfg.param("back_off_rotations", kBackOffRotations))
+        self._back_off_tolerance = float(cfg.param("back_off_tolerance", kBackOffTolerance))
         self._back_off_target = 0.0
 
         # Set up SysID routine for the feeder
